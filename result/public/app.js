@@ -37,7 +37,8 @@
     totalEl.textContent = results.total + (results.total === 1 ? ' vote' : ' votes');
   }
 
-  var socket = io();
+  // Connect straight over WebSocket (skip the default long-polling handshake).
+  var socket = io({ transports: ['websocket'] });
   socket.on('connect', function () {
     connEl.textContent = 'Live';
     connEl.className = 'connection online';

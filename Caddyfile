@@ -1,7 +1,7 @@
-http://vote.localhost {
+vote-ex.duckdns.org {
     reverse_proxy vote:8080
 }
 
-http://result.localhost {
+result-volt.duckdns.org {
     reverse_proxy result:8081
 }

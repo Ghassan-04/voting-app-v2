@@ -27,8 +27,9 @@ builder.Logging.AddJsonConsole(o =>
 });
 builder.Logging.SetMinimumLevel(options.LogLevel);
 
-// Wait up to 30s for in-flight work to finish after SIGTERM before the host gives up.
-builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(30));
+// `docker stop` must finish in under 3 s. This is safe: a message is only removed from Redis after
+// it is stored, so a vote cut off mid-way stays in the processing list and is recovered on restart.
+builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(2));
 
 builder.Services.AddSingleton(options);
 
@@ -51,11 +52,15 @@ builder.Services.AddSingleton<IConnectionMultiplexer>(_ =>
 builder.Services.AddSingleton(_ => PostgresVoteStore.CreateDataSource(options)); // pooled
 builder.Services.AddSingleton<IVoteQueue, RedisVoteQueue>();
 builder.Services.AddSingleton<IVoteStore>(sp => new PostgresVoteStore(sp.GetRequiredService<NpgsqlDataSource>()));
+builder.Services.AddSingleton(sp => new HeartbeatFile(
+    sp.GetRequiredService<WorkerOptions>().HealthFile,
+    sp.GetRequiredService<ILogger<HeartbeatFile>>()));
 builder.Services.AddSingleton(sp => new VoteProcessor(
     sp.GetRequiredService<IVoteQueue>(),
     sp.GetRequiredService<IVoteStore>(),
     sp.GetRequiredService<WorkerOptions>(),
-    sp.GetRequiredService<ILogger<VoteProcessor>>()));
+    sp.GetRequiredService<ILogger<VoteProcessor>>(),
+    onHeartbeat: sp.GetRequiredService<HeartbeatFile>().Beat));
 builder.Services.AddHostedService<VoteWorkerService>();
 
 await builder.Build().RunAsync();

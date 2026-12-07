@@ -1,50 +1,298 @@
 name: voting-app-workflow
-on: 
+
+on:
   pull_request:
     branches:
       - main
+  push:
+    branches:
+      - main
+
 jobs:
-  handolint:
-    name: handolint
+  hadolint:
+    name: hadolint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
+
       - name: hadolint-result
-      - uses: hadolint/hadolint-action@v3.1.0
+        uses: hadolint/hadolint-action@v3.1.0
         with:
           dockerfile: ./result/Dockerfile
+
       - name: hadolint-vote
-      - uses: hadolint/hadolint-action@v3.1.0
+        uses: hadolint/hadolint-action@v3.1.0
         with:
           dockerfile: ./vote/Dockerfile
+
       - name: hadolint-seed
-      - uses: hadolint/hadolint-action@v3.1.0
+        uses: hadolint/hadolint-action@v3.1.0
         with:
           dockerfile: ./seed/dockerfile
+
       - name: hadolint-worker
-      - uses: hadolint/hadolint-action@v3.1.0
+        uses: hadolint/hadolint-action@v3.1.0
         with:
           dockerfile: ./worker/dockerfile
+      - name: Create .env file
+        run: |
+          cat > .env <<EOF
+          REDIS_PASSWORD=${{ secrets.REDIS_PASSWORD }}
+          POSTGRES_PASSWORD=${{ secrets.POSTGRES_PASSWORD }}
+          EOF
+
       - name: compose-conf
-        run: | 
-            set -e # to stop the script if the commanf failed
-            docker compose -f compose.yaml -f compose.overrid.yaml config --quiet # without output the configurations
-            docker compose -f compose.yaml -f compose.overrid.yaml build ## replace it with production one
+        run: |
+          set -e # stop the script if a command fails
+          docker compose -f compose.yaml -f compose.override.yaml config --quiet # validate config without printing it
+          docker compose -f compose.yaml -f compose.override.yaml build # replace with the production one
+
   smoke-test:
-  depends-on:
-    need: handolint
+    name: Smoke test
     runs-on: ubuntu-latest
+    needs: hadolint
     steps:
+      - uses: actions/checkout@v4
+      - name: Create .env file
+        run: |
+          umask 077
+          cat > .env <<'EOF'
+          REDIS_PASSWORD=${{ secrets.REDIS_PASSWORD }}
+          POSTGRES_PASSWORD=${{ secrets.POSTGRES_PASSWORD }}
+          POSTGRES_USER=${{ vars.POSTGRES_USER }}
+          POSTGRES_DB=${{ vars.POSTGRES_DB }}
+          EOF
       - name: start the stack
         run: |
           set -e
-          docker compose -f compose.yaml -f compose.overrid.yaml up
-      - name: casts a one vote
+          docker compose -f compose.yaml -f compose.override.yaml up -d --build --wait
+
+      - name: cast one vote
         run: |
+          set -e
+          count_votes() {
+            docker compose -f compose.yaml -f compose.override.yaml exec -T db \
+              psql -U "${{ vars.POSTGRES_USER }}" \
+                   -d "${{ vars.POSTGRES_DB }}" \
+                   -tAc "SELECT COUNT(*) FROM votes WHERE selected_option = 'b';"
+          }
 
-          curl -X POST "http://localhost:8080/vote" \
-          -H "Content-Type: application/json" \
-          -d '{"option":"b"}
-          before=$( docker compose exec -T db -tAc psql -U )
-                  
+          before=$(count_votes)
 
+          curl -fsS -X POST "http://localhost:8080/vote" \
+            -H "Content-Type: application/json" \
+            -d '{"option":"b"}'
+
+          for i in {1..10}; do
+            after=$(count_votes)
+            if [ "$after" -gt "$before" ]; then
+              echo "done"
+              exit 0
+            fi
+            sleep 1
+          done
+
+          echo "vote was not recorded in time"
+          exit 1
+
+      - name: dump logs on failure
+        if: failure()
+        run: docker compose -f compose.yaml -f compose.override.yaml logs
+
+      - name: tear down
+        if: always()
+        run: docker compose -f compose.yaml -f compose.override.yaml down -v
+
+  trivy-scan:
+    name: Trivy Security Scan
+    runs-on: ubuntu-latest
+    needs: hadolint
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      - name: Create .env file
+        run: |
+          umask 077
+          cat > .env <<'EOF'
+          REDIS_PASSWORD=${{ secrets.REDIS_PASSWORD }}
+          POSTGRES_PASSWORD=${{ secrets.POSTGRES_PASSWORD }}
+          POSTGRES_USER=${{ vars.POSTGRES_USER }}
+          POSTGRES_DB=${{ vars.POSTGRES_DB }}
+          EOF
+
+      - name: Build all images
+        run: |
+          docker compose -p voting-app -f compose.yaml -f compose.override.yaml build
+
+      - name: Scan Vote
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: voting-app-vote
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+          #trivyignores: .trivyignore.yaml
+
+      - name: Scan Worker
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: voting-app-worker
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+          #trivyignores: .trivyignore.yaml
+
+      - name: Scan Result
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: voting-app-result
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+          #trivyignores: .trivyignore.yaml
+
+
+      - name: Scan Caddy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: caddy:2-alpine
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+          #trivyignores: .trivyignore.yaml
+
+      - name: Scan Redis
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: redis:8.8.4-trixie
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+          #trivyignores: .trivyignore.yaml
+
+
+
+  build-and-publish:
+    name: Publish images to DockerHub
+    runs-on: ubuntu-latest
+    needs: [hadolint, smoke-test, trivy-scan]
+    if: github.event_name == 'push'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+      - name: Generate OCI labels
+        id: meta
+        uses: docker/metadata-action@v5
+
+      - name: Build and push Vote image
+        uses: docker/build-push-action@v7
+        with:
+          context: ./vote
+          platforms: linux/amd64
+          file: ./vote/Dockerfile
+          push: true
+          tags: ${{ vars.DOCKERHUB_USERNAME }}/voting-app-vote:${{ github.sha }}
+          labels: ${{ steps.meta.outputs.labels }} 
+          cache-from: type=gha,scope=voting-app-vote
+          cache-to: type=gha,mode=max,scope=voting-app-vote
+
+      - name: Build and push Result image
+        uses: docker/build-push-action@v7
+        with:
+          context: ./result
+          platforms: linux/amd64
+          file: ./result/Dockerfile
+          push: true
+          tags: ${{ vars.DOCKERHUB_USERNAME }}/voting-app-result:${{ github.sha }}
+          labels: ${{ steps.meta.outputs.labels }} 
+          cache-from: type=gha,scope=voting-app-result
+          cache-to: type=gha,mode=max,scope=voting-app-result
+
+      - name: Build and push Worker image
+        uses: docker/build-push-action@v7
+        with:
+          context: ./worker
+          platforms: linux/amd64
+          file: ./worker/dockerfile
+          push: true
+          tags: ${{ vars.DOCKERHUB_USERNAME }}/voting-app-worker:${{ github.sha }}
+          labels: ${{ steps.meta.outputs.labels }} 
+          cache-from: type=gha,scope=voting-app-worker
+          cache-to: type=gha,mode=max,scope=voting-app-worker
+
+      - name: Build and push Seed image
+        uses: docker/build-push-action@v7
+        with:
+          context: ./seed
+          platforms: linux/amd64
+          file: ./seed/dockerfile
+          push: true
+          tags: ${{ vars.DOCKERHUB_USERNAME }}/voting-app-seed:${{ github.sha }}
+          labels: ${{ steps.meta.outputs.labels }} 
+          cache-from: type=gha,scope=voting-app-seed
+          cache-to: type=gha,mode=max,scope=voting-app-seed
+
+  deploy:
+    name: Deploy
+    runs-on: ubuntu-latest
+    needs: build-and-publish
+    if: github.event_name == 'push'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create .env file
+        run: |
+          umask 077
+          cat > .env <<'EOF'
+          REDIS_PASSWORD=${{ secrets.REDIS_PASSWORD }}
+          POSTGRES_PASSWORD=${{ secrets.POSTGRES_PASSWORD }}
+          POSTGRES_USER=${{ vars.POSTGRES_USER }}
+          POSTGRES_DB=${{ vars.POSTGRES_DB }}
+          EOF
+      - name: Copy files via SSH
+        uses: appleboy/scp-action@v1
+        with:
+          host: ${{ secrets.HOST }}
+          username: ${{ secrets.USERNAME }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          source: "compose.prod.yaml,Caddyfile,.env,compose.yaml,db/init"
+          target: "/home/ec2-user/compose"
+
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@v1
+        env:
+          IMAGE_TAG: ${{ github.sha }}
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        with:
+          host: ${{ secrets.HOST }}
+          username: ${{ secrets.USERNAME }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          envs: IMAGE_TAG,DOCKERHUB_USERNAME,DOCKERHUB_TOKEN
+          script: |
+            set -eu
+            export IMAGE_TAG
+            export DOCKERHUB_USERNAME
+            cd /home/ec2-user/compose
+
+            echo "$DOCKERHUB_TOKEN" | docker login \
+              --username "$DOCKERHUB_USERNAME" \
+              --password-stdin
+
+            docker compose -f compose.yaml -f compose.prod.yaml pull
+            docker compose -f compose.yaml -f compose.prod.yaml up -d
+
+            CURRENT=$(cat current 2>/dev/null || echo "")
+            if [ -n "$CURRENT" ]; then
+              echo "$CURRENT" > previous
+            fi
+            echo "$IMAGE_TAG" > current
+
+            docker logout

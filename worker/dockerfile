@@ -1,16 +1,21 @@
-FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /app
 COPY src/VoteWorker/VoteWorker.csproj src/VoteWorker/
 RUN dotnet restore src/VoteWorker/VoteWorker.csproj
 COPY src/ ./src
 RUN dotnet publish src/VoteWorker/VoteWorker.csproj -c Release -o publish
-FROM mcr.microsoft.com/dotnet/aspnet:8.0
-USER root
-RUN apt-get update && \
-    apt-get install -y --no-install-recommends procps && \
-    rm -rf /var/lib/apt/lists/*
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0
 WORKDIR /app
+
+# hadolint ignore=DL3008
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends procps \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY --from=build /app/publish ./
+
 USER app
-HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD pgrep -f 'VoteWorker.dll' || exit 1
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
+  CMD pgrep -x dotnet || exit 1
 ENTRYPOINT ["dotnet", "VoteWorker.dll"]

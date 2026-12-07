@@ -1,21 +1,25 @@
-FROM node:27.0.0-alpha.0.2.0-trixie-slim AS build
+FROM node:26-bookworm-slim AS build
 WORKDIR /app
-COPY  package*.json ./
+COPY package*.json ./
 RUN npm ci
 COPY . .
-# RUN npm run build 
+# RUN npm run build
 RUN npm prune --omit=dev
-FROM node:27.0.0-alpha.0.2.0-trixie-slim
+
+FROM node:26-bookworm-slim
 WORKDIR /app
-RUN groupadd -r app && useradd -r -g app app
-RUN apt-get update \
+
+# hadolint ignore=DL3008
+RUN groupadd -r app && useradd -r -g app app \
+    && apt-get update \
     && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
-#COPY --from=build /app/build  ./build
-COPY --from=build /app/node_modules ./node_modules
-COPY --from=build /app /app 
+
+#COPY --from=build /app/build ./build
+COPY --from=build /app /app
+
 USER app
 EXPOSE 8081
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-CMD curl -f http://localhost:8081/health || exit 1
+  CMD curl -f http://localhost:8081/health || exit 1
 CMD ["node", "src/index.js"]

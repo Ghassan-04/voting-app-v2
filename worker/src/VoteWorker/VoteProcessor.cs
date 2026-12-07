@@ -19,6 +19,7 @@ public sealed class VoteProcessor
     private readonly WorkerOptions _options;
     private readonly ILogger<VoteProcessor> _log;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
+    private readonly Action? _heartbeat;
 
     public long Stored { get; private set; }
     public long Duplicates { get; private set; }
@@ -29,13 +30,15 @@ public sealed class VoteProcessor
         IVoteStore store,
         WorkerOptions options,
         ILogger<VoteProcessor> log,
-        Func<TimeSpan, CancellationToken, Task>? delay = null)
+        Func<TimeSpan, CancellationToken, Task>? delay = null,
+        Action? onHeartbeat = null)
     {
         _queue = queue;
         _store = store;
         _options = options;
         _log = log;
         _delay = delay ?? Task.Delay; // tests inject a fake delay
+        _heartbeat = onHeartbeat;     // health signal; stays silent while Redis/Postgres calls are stuck retrying
     }
 
     public async Task RunAsync(CancellationToken ct)
@@ -45,6 +48,7 @@ public sealed class VoteProcessor
         while (!ct.IsCancellationRequested)
         {
             var raw = await RetryAsync(t => _queue.ClaimNextAsync(t), "claim next vote", ct);
+            _heartbeat?.Invoke(); // Redis answered: the worker is alive, even if the queue is empty
             if (raw is null)
             {
                 await _delay(_options.PollInterval, ct); // queue empty

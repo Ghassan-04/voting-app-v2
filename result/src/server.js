@@ -41,7 +41,9 @@ function createServer({ config, pool, logger }) {
   app.use(express.static(path.join(__dirname, '..', 'public')));
 
   const httpServer = http.createServer(app);
-  const io = new Server(httpServer);
+  // WebSocket only: no HTTP long-polling fallback, so DevTools shows a single
+  // persistent "websocket" connection instead of repeated polling requests.
+  const io = new Server(httpServer, { transports: ['websocket'] });
 
   let latest = null; // last payload successfully read from the DB
   let latestJson = '';

@@ -28,6 +28,9 @@ public sealed class WorkerOptions
 
     public LogLevel LogLevel { get; init; } = LogLevel.Information;
 
+    /// <summary>File touched on every successful loop; the container HEALTHCHECK reads its age.</summary>
+    public string HealthFile { get; init; } = Path.Combine(Path.GetTempPath(), "worker-healthy");
+
     public static WorkerOptions FromEnvironment() =>
         FromEnvironment(name => Environment.GetEnvironmentVariable(name));
 
@@ -45,7 +48,20 @@ public sealed class WorkerOptions
             return value;
         }
 
-        var password = get("POSTGRES_PASSWORD");
+        // Secrets: read from the file named by <NAME>_FILE (Docker secrets), else from <NAME>.
+        string? Secret(string name)
+        {
+            var path = get(name + "_FILE");
+            if (string.IsNullOrWhiteSpace(path)) return get(name);
+            try { return File.ReadAllText(path).Trim(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                throw new InvalidOperationException($"Cannot read {name}_FILE '{path}': {ex.Message}");
+            }
+        }
+
+        var password = Secret("POSTGRES_PASSWORD");
+        var redisPassword = Secret("REDIS_PASSWORD");
         if (string.IsNullOrEmpty(password))
             throw new InvalidOperationException("POSTGRES_PASSWORD is required");
 
@@ -53,7 +69,7 @@ public sealed class WorkerOptions
         {
             RedisHost = Str("REDIS_HOST", "localhost"),
             RedisPort = Int("REDIS_PORT", 6379),
-            RedisPassword = string.IsNullOrEmpty(get("REDIS_PASSWORD")) ? null : get("REDIS_PASSWORD"),
+            RedisPassword = string.IsNullOrEmpty(redisPassword) ? null : redisPassword,
             RedisDb = Int("REDIS_DB", 0),
             QueueName = Str("REDIS_QUEUE_NAME", "votes"),
             PostgresHost = Str("POSTGRES_HOST", "localhost"),
@@ -67,6 +83,7 @@ public sealed class WorkerOptions
             RetryInitialDelay = TimeSpan.FromMilliseconds(Int("WORKER_RETRY_INITIAL_DELAY_MS", 1000)),
             RetryMaxDelay = TimeSpan.FromMilliseconds(Int("WORKER_RETRY_MAX_DELAY_MS", 30000)),
             LogLevel = ParseLogLevel(get("LOG_LEVEL")),
+            HealthFile = Str("WORKER_HEALTH_FILE", Path.Combine(Path.GetTempPath(), "worker-healthy")),
         };
     }
 
