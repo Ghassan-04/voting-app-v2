@@ -2,6 +2,6 @@ vote-ex.duckdns.org {
     reverse_proxy vote:8080
 }
 
-result-volt.duckdns.org {
+result-vote.duckdns.org {
     reverse_proxy result:8081
 }
