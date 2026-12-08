@@ -175,7 +175,7 @@ jobs:
       - name: Scan PostgreSQL
         uses: aquasecurity/trivy-action@v0.36.0
         with:
-          image-ref: postgres:18.7-alpine3.24
+          image-ref: postgres:19.0-alpine3.25
           severity: CRITICAL
           ignore-unfixed: true
           exit-code: '1'
