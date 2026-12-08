@@ -64,7 +64,7 @@ services:
       timeout: 5s
       retries: 3
   db:
-    image: postgres:15.20-alpine3.24
+    image: postgres:18.7-alpine3.24
     container_name: db
     volumes:
       - postgres_data:/var/lib/postgresql/data

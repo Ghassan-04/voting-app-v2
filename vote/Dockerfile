@@ -23,4 +23,4 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
   CMD curl -f http://localhost:8080/health || exit 1
 # CMD ["python", "wsgi.py"] for development
 CMD ["gunicorn","-b","0.0.0.0:8080","wsgi:app"] 
-#better for production and deelin with multiple requests
+#better for production and deeling with multiple requests
