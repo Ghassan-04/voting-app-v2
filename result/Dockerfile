@@ -9,8 +9,8 @@ RUN npm prune --omit=dev
 FROM node:26-bookworm-slim
 WORKDIR /app
 
-# hadolint ignore=DL3008
 # to skip the warnning of not specifying a version 
+# hadolint ignore=DL3008
 RUN groupadd -r app && useradd -r -g app app \
     && apt-get update \
     && apt-get install -y --no-install-recommends curl \ 
