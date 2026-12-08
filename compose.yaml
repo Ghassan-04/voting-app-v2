@@ -64,10 +64,10 @@ services:
       timeout: 5s
       retries: 3
   db:
-    image: postgres:18.7-alpine3.24
+    image: postgres:19.0-alpine3.25
     container_name: db
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres_data:/var/lib/postgresql
       - ./db/init:/docker-entrypoint-initdb.d:ro
     env_file:
       - .env
