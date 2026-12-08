@@ -291,6 +291,8 @@ jobs:
           POSTGRES_PASSWORD=${{ secrets.POSTGRES_PASSWORD }}
           POSTGRES_USER=${{ vars.POSTGRES_USER }}
           POSTGRES_DB=${{ vars.POSTGRES_DB }}
+          DOCKERHUB_USERNAME=${{ vars.DOCKERHUB_USERNAME }}
+          IMAGE_TAG=${{ github.sha }}
           EOF
       - name: Copy files via SSH
         uses: appleboy/scp-action@v1
