@@ -322,7 +322,7 @@ jobs:
               --username "$DOCKERHUB_USERNAME" \
               --password-stdin
 
-            docker compose -f compose.yaml -f compose.prod.yaml pull
+            docker compose --profile seed -f compose.yaml -f compose.prod.yaml pull
             docker compose -f compose.yaml -f compose.prod.yaml up -d
 
             CURRENT=$(cat current 2>/dev/null || echo "")
