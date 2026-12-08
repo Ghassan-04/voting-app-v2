@@ -10,11 +10,13 @@ FROM node:26-bookworm-slim
 WORKDIR /app
 
 # hadolint ignore=DL3008
+# to skip the warnning of not specifying a version 
 RUN groupadd -r app && useradd -r -g app app \
     && apt-get update \
-    && apt-get install -y --no-install-recommends curl \
+    && apt-get install -y --no-install-recommends curl \ 
     && rm -rf /var/lib/apt/lists/*
-
+# --no-install-recommends to not install recommended packages 
+# rm -rf /var/lib/apt/lists/* =>Reduces the Docker image size by removing unnecessary package metadata.
 #COPY --from=build /app/build ./build
 COPY --from=build /app /app
 

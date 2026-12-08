@@ -1,5 +1,6 @@
 FROM python:3.12.16-slim
 WORKDIR /seed
+RUN apt-get update && apt-get upgrade -y && apt-get clean && rm -rf /var/lib/apt/lists/*
 RUN addgroup --system seed && adduser --system --ingroup seed seed
 COPY --chown=seed:seed . .
 USER seed
